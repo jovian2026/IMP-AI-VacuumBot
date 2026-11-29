@@ -1,0 +1,5 @@
+sensor,surface,3cm,5cm,7cm,10cm,14cm,20cm,summary
+FRONT_L,black,1,0,0,0,0,0,"detects at 3 cm, lost by 5 cm  (report as 3-5 cm)"
+FRONT_R,black,1,1,0,0,0,0,"detects at 5 cm, lost by 7 cm  (report as 5-7 cm)"
+LEFT,black,0,1,1,1,1,0,no detection at the closest distance
+RIGHT,black,1,0,0,0,0,0,"detects at 3 cm, lost by 5 cm  (report as 3-5 cm)"
