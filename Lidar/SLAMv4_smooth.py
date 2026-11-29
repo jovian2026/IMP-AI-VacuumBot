@@ -1,3 +1,4 @@
+## SLAM with waypoint save control using keyboard to save each points with new route creation (refresh maps with abutton)
 import glob, time, math, json, serial
 import numpy as np
 import matplotlib.pyplot as plt
@@ -7,7 +8,7 @@ from rplidar import RPLidar
 
 # ---------- Settings ----------
 UNO_PORT = '/dev/ttyACM0'
-A0 = 179                      # lidar angle that points at the robot's front
+A0 = 179                      # lidar angle that points at the robot's
 LIDAR_OFFSET_MM = 30          # + if the lidar is AHEAD of the wheel axle, - if behind
 MM_PER_TICK = 0.230
 WHEELBASE_MM = 157.0
@@ -16,7 +17,7 @@ WHEELBASE_MM = 157.0
 AREA = "home"               # "home" or "school"
 PRESETS = {
     "home":   dict(MAP_METERS=4, MAX_DIST_MM=3000,
-                   ROUTE=[(398, 3.1), (0, -82.4), (592.5, 0), (327.8, -199 )]),
+                   ROUTE=[(398, 3.1), (0, -82.4), (592, 0), (327.8, -199)]),
     "school": dict(MAP_METERS=6, MAX_DIST_MM=4000,
                    ROUTE=[(1240, -1.1), (1185, 139.7), (0, -181.9), (828.7, -174.1)]),
 }
@@ -47,12 +48,12 @@ NAV_TURN_MAX = 90             # route follower: biggest single turn
 HEADING_TOL_DEG = 7           # turn only if the heading is off by more than this
 GOAL_TOL_MM = 60              # waypoint reached inside this distance
 STOP_MARGIN_MM = 150          # stay this far from anything the lidar sees ahead
-SETTLE_WAIT_S = 0.3           # pause after each step (0.0 = none, 0.5 = cleaner maps)
+SETTLE_WAIT_S = 0.2           # pause after each step (0.0 = none, 0.5 = cleaner maps)
 WARMUP_SCANS = 30             # still scans mapped at the start (and after e) before the robot moves
 
 # ---------- Recorded route (keys n / m / u) ----------
 SAVE_FILE = "saved_route.json"
-LOAD_SAVED_ROUTE = False      # True = start with the route saved last time instead of the preset
+LOAD_SAVED_ROUTE = True      # True = start with the route saved last time instead of the preset
 MIN_WP_GAP_MM = 50            # a new waypoint closer than this to the last one is ignored
 
 # ---------- SLAM: one with odometry, one lidar-only ----------
@@ -132,23 +133,6 @@ def pose_change():
     dr = (r1 - r0) * MM_PER_TICK
     return ((dl + dr) / 2.0, math.degrees((dr - dl) / WHEELBASE_MM), dt)
 
-# SLAM is not updated while the robot moves (the lidar scan is distorted during a move, which
-# smears the map). The movement is added up here and applied as one pose change when it stops.
-acc_dxy = acc_dth = acc_dt = 0.0
-
-def accumulate(pc):
-    global acc_dxy, acc_dth, acc_dt
-    acc_dxy += pc[0]
-    acc_dth += pc[1]
-    acc_dt += pc[2]
-
-def take_acc():
-    """Everything moved since the last SLAM update, as one (dxy_mm, dth_deg, dt_s) pose change."""
-    global acc_dxy, acc_dth, acc_dt
-    out = (acc_dxy, acc_dth, max(acc_dt, 0.1))
-    acc_dxy = acc_dth = acc_dt = 0.0
-    return out
-
 def slam_pose():
     sx, sy, sth = slam_odo.getpos()
     half = MAP_METERS * 500.0
@@ -168,13 +152,12 @@ def report():
 
 def reset_map():
     """Fresh blank maps. Use after carrying the robot back to the start mark."""
-    global slam_odo, slam_lid, prev_odo, settle, warm, acc_dxy, acc_dth, acc_dt
+    global slam_odo, slam_lid, prev_odo, settle, warm
     slam_odo = new_slam(True)
     slam_lid = new_slam(False)
     prev_odo = None
     settle = 0
     warm = WARMUP_SCANS
-    acc_dxy = acc_dth = acc_dt = 0.0
     mark_zero()
     print("Map reset. Keep the robot and lidar still until SLAM ready.")
 
@@ -401,17 +384,17 @@ try:
                         dxy, dth, dt = pc
                         moving_now = abs(dxy) > 1.0 or abs(dth) > 0.3
                         if moving_now:
-                            accumulate(pc)                                        # no SLAM update mid-move
                             settle = 4                                            # still scans mapped after it stops
-                        elif settle > 0 or warm > 0:
-                            slam_odo.update(dists, pose_change=take_acc(),        # the whole move, applied once
+                        if moving_now or settle > 0 or warm > 0:
+                            slam_odo.update(dists, pose_change=pc,                # small pose change every scan
                                             scan_angles_degrees=angs,
-                                            should_update_map=True)
-                            settle = max(0, settle - 1)
-                            if warm > 0:
-                                warm -= 1
-                                if warm == 0:
-                                    print("SLAM ready: press z, then g")
+                                            should_update_map=not moving_now)     # map only from still scans
+                            if not moving_now:
+                                settle = max(0, settle - 1)
+                                if warm > 0:
+                                    warm -= 1
+                                    if warm == 0:
+                                        print("SLAM ready: press z, then g")
                     slam_lid.update(dists, scan_angles_degrees=angs)              # lidar-only baseline always runs
 
                 count += 1

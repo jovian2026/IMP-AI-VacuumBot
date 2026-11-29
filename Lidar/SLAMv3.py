@@ -1,3 +1,4 @@
+## SLAM with waypoint save control using keyboard to save each points with new route creation
 import glob, time, math, json, serial
 import numpy as np
 import matplotlib.pyplot as plt
