@@ -1,0 +1,454 @@
+import glob, time, math, json, serial
+import numpy as np
+import matplotlib.pyplot as plt
+from breezyslam.algorithms import RMHC_SLAM
+from breezyslam.sensors import RPLidarA1 as LaserModel
+from rplidar import RPLidar
+
+# ---------- Settings ----------
+UNO_PORT = '/dev/ttyACM0'
+A0 = 179                      # lidar angle that points at the robot's front
+LIDAR_OFFSET_MM = 30          # + if the lidar is AHEAD of the wheel axle, - if behind
+MM_PER_TICK = 0.230
+WHEELBASE_MM = 157.0
+
+# ---------- Area presets: change AREA to switch between places ----------
+AREA = "home"               # "home" or "school"
+PRESETS = {
+    "home":   dict(MAP_METERS=4, MAX_DIST_MM=3000,
+                   ROUTE=[(398, 3.1), (0, -82.4), (592.5, 0), (327.8, -199 )]),
+    "school": dict(MAP_METERS=6, MAX_DIST_MM=4000,
+                   ROUTE=[(1240, -1.1), (1185, 139.7), (0, -181.9), (828.7, -174.1)]),
+}
+MAP_PIXELS = 500
+MAP_METERS = PRESETS[AREA]["MAP_METERS"]
+MIN_SAMPLES = 80
+MIN_DIST_MM = 200
+MAX_DIST_MM = PRESETS[AREA]["MAX_DIST_MM"]
+
+# ---------- Speed ----------
+SPEED = "fast"                # "normal" or "fast"
+PROFILES = {
+    "normal": dict(DRIVE_PWM=110, TURN_PWM=100, ROLL_FWD_TICKS=50, ROLL_TURN_TICKS=29,
+                   MM_PER_TICK=0.230, WHEELBASE_MM=157.0),
+    "fast":   dict(DRIVE_PWM=160, TURN_PWM=130, ROLL_FWD_TICKS=64, ROLL_TURN_TICKS=34, #calibrated
+                   MM_PER_TICK=0.250, WHEELBASE_MM=171.0),
+}
+DRIVE_PWM = PROFILES[SPEED]["DRIVE_PWM"]
+TURN_PWM = PROFILES[SPEED]["TURN_PWM"]
+ROLL_FWD_TICKS = PROFILES[SPEED]["ROLL_FWD_TICKS"]    # step goes too far -> raise, too short -> lower
+ROLL_TURN_TICKS = PROFILES[SPEED]["ROLL_TURN_TICKS"]
+MM_PER_TICK = PROFILES[SPEED]["MM_PER_TICK"]          # overrides the two values near the top
+WHEELBASE_MM = PROFILES[SPEED]["WHEELBASE_MM"]
+
+STEP_MM, STEP_DEG = 100, 15   # manual keys: w/s = 100 mm, a/d = 15 degrees
+NAV_STEP_MM = 300             # route follower: longest straight step
+NAV_TURN_MAX = 90             # route follower: biggest single turn
+HEADING_TOL_DEG = 7           # turn only if the heading is off by more than this
+GOAL_TOL_MM = 60              # waypoint reached inside this distance
+STOP_MARGIN_MM = 150          # stay this far from anything the lidar sees ahead
+SETTLE_WAIT_S = 0.3           # pause after each step (0.0 = none, 0.5 = cleaner maps)
+WARMUP_SCANS = 30             # still scans mapped at the start (and after e) before the robot moves
+
+# ---------- Recorded route (keys n / m / u) ----------
+SAVE_FILE = "saved_route.json"
+LOAD_SAVED_ROUTE = False      # True = start with the route saved last time instead of the preset
+MIN_WP_GAP_MM = 50            # a new waypoint closer than this to the last one is ignored
+
+# ---------- SLAM: one with odometry, one lidar-only ----------
+def new_slam(with_sigma):
+    kw = dict(map_quality=50, hole_width_mm=150, random_seed=9999)   # hole width for thinner walls
+    if with_sigma:
+        kw.update(sigma_xy_mm=40, sigma_theta_degrees=5)             # keep it close to the odometry
+    return RMHC_SLAM(LaserModel(), MAP_PIXELS, MAP_METERS, **kw)
+
+slam_odo = new_slam(True)
+slam_lid = new_slam(False)
+mb_odo = bytearray(MAP_PIXELS * MAP_PIXELS)
+mb_lid = bytearray(MAP_PIXELS * MAP_PIXELS)
+
+# ---------- Uno link ----------
+ser = serial.Serial(UNO_PORT, 115200, timeout=0.05)
+time.sleep(2)                    # the Uno resets when the port opens
+ser.reset_input_buffer()
+ser.write(b"R\n")
+time.sleep(0.3)
+ser.reset_input_buffer()
+
+last = None                      # latest (millis, left, right)
+prev_odo = None
+raw_prev = None
+rx = ry = rth = 0.0              # raw dead-reckoned pose: mm, mm, radians
+zero = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+busy, busy_since, report_at = False, 0.0, 0.0
+
+def integrate_raw(l, r):
+    global raw_prev, rx, ry, rth
+    if raw_prev is not None:
+        dl = (l - raw_prev[0]) * MM_PER_TICK
+        dr = (r - raw_prev[1]) * MM_PER_TICK
+        d = (dl + dr) / 2.0
+        dth = (dr - dl) / WHEELBASE_MM
+        rx += d * math.cos(rth + dth / 2)
+        ry += d * math.sin(rth + dth / 2)
+        rth += dth
+    raw_prev = (l, r)
+
+def drain():
+    global last, busy, report_at, last_done
+    while ser.in_waiting:
+        line = ser.readline().decode(errors='ignore').strip()
+        if line in ('D', 'X'):
+            busy = False
+            last_done = time.time()                  # used by the route follower
+            report_at = time.time() + 0.6            # print the poses once it has settled
+            continue
+        p = line.split(',')
+        if len(p) == 4 and p[0] == 'E':
+            try:
+                t, l, r = int(p[1]), int(p[2]), int(p[3])
+            except ValueError:
+                continue
+            last = (t, l, r)
+            integrate_raw(l, r)
+    if busy and time.time() - busy_since > 12:
+        busy = False
+
+def pose_change():
+    """(dxy_mm, dtheta_deg, dt_s) since the last call, or None."""
+    global prev_odo
+    if last is None:
+        return None
+    if prev_odo is None:
+        prev_odo = last
+        return None
+    t0, l0, r0 = prev_odo
+    t1, l1, r1 = last
+    dt = (t1 - t0) / 1000.0
+    if dt <= 0:
+        return None
+    prev_odo = last
+    dl = (l1 - l0) * MM_PER_TICK
+    dr = (r1 - r0) * MM_PER_TICK
+    return ((dl + dr) / 2.0, math.degrees((dr - dl) / WHEELBASE_MM), dt)
+
+# SLAM is not updated while the robot moves (the lidar scan is distorted during a move, which
+# smears the map). The movement is added up here and applied as one pose change when it stops.
+acc_dxy = acc_dth = acc_dt = 0.0
+
+def accumulate(pc):
+    global acc_dxy, acc_dth, acc_dt
+    acc_dxy += pc[0]
+    acc_dth += pc[1]
+    acc_dt += pc[2]
+
+def take_acc():
+    """Everything moved since the last SLAM update, as one (dxy_mm, dth_deg, dt_s) pose change."""
+    global acc_dxy, acc_dth, acc_dt
+    out = (acc_dxy, acc_dth, max(acc_dt, 0.1))
+    acc_dxy = acc_dth = acc_dt = 0.0
+    return out
+
+def slam_pose():
+    sx, sy, sth = slam_odo.getpos()
+    half = MAP_METERS * 500.0
+    return sx - half, sy - half, sth
+
+def mark_zero():
+    global zero
+    sx, sy, sth = slam_pose()
+    zero = (rx, ry, rth, sx, sy, sth)
+    print("Zero marked. Press w / a / d, then compare with the tape.")
+
+def report():
+    sx, sy, sth = slam_pose()
+    zx, zy, zth, zsx, zsy, zsth = zero
+    print(f"raw odo: dist={math.hypot(rx - zx, ry - zy):6.1f} mm  th={math.degrees(rth - zth):6.1f} deg"
+          f"   |   SLAM: dist={math.hypot(sx - zsx, sy - zsy):6.1f} mm  th={sth - zsth:6.1f} deg")
+
+def reset_map():
+    """Fresh blank maps. Use after carrying the robot back to the start mark."""
+    global slam_odo, slam_lid, prev_odo, settle, warm, acc_dxy, acc_dth, acc_dt
+    slam_odo = new_slam(True)
+    slam_lid = new_slam(False)
+    prev_odo = None
+    settle = 0
+    warm = WARMUP_SCANS
+    acc_dxy = acc_dth = acc_dt = 0.0
+    mark_zero()
+    print("Map reset. Keep the robot and lidar still until SLAM ready.")
+
+# ---------- Driving: exact steps, run on the Uno (click the plot window first) ----------
+def move_mm(mm, pwm=DRIVE_PWM):
+    global busy, busy_since
+    ticks = max(0, int(abs(mm) / MM_PER_TICK) - ROLL_FWD_TICKS)
+    ser.write(f"F,{ticks if mm >= 0 else -ticks},{pwm}\n".encode())
+    busy, busy_since = True, time.time()
+
+def turn_deg(deg, pwm=TURN_PWM):
+    global busy, busy_since
+    ticks = int(math.radians(abs(deg)) * WHEELBASE_MM / 2 / MM_PER_TICK) - ROLL_TURN_TICKS
+    ticks = max(0, ticks)
+    ser.write(f"T,{ticks if deg >= 0 else -ticks},{pwm}\n".encode())
+    busy, busy_since = True, time.time()
+
+def on_key(event):
+    global busy, navigating
+    k = event.key
+    if k == 'x':
+        ser.write(b"B\n")
+        busy = False
+        navigating = False                   # also cancels a running route
+        return
+    if k == 'g':
+        start_route()                        # run the waypoint route from where the robot stands
+        return
+    if k == 'z':
+        mark_zero()
+        return
+    if busy:
+        return                       # wait for the current step to finish
+    if k == 'e' and not navigating:  # erase the maps and start fresh (robot placed on the start mark)
+        reset_map()
+        return
+    if k == 'n' and not navigating:  # start recording a new route from here
+        route_new()
+        return
+    if k == 'm' and not navigating:  # save a waypoint at the robot's current position
+        route_mark()
+        return
+    if k == 'u' and not navigating:  # remove the last saved waypoint
+        route_undo()
+        return
+    if   k == 'w': move_mm(STEP_MM)
+    elif k == 's': move_mm(-STEP_MM)
+    elif k == 'a': turn_deg(STEP_DEG)        # left
+    elif k == 'd': turn_deg(-STEP_DEG)       # right
+
+# ---------- Waypoint route: key g starts it from where the robot stands, x stops ----------
+ROUTE = PRESETS[AREA]["ROUTE"]
+navigating, wp_i, targets, last_done = False, 0, [], 0.0
+
+# ---------- Record a route by driving it: n = new, m = save waypoint, u = undo ----------
+rec_origin = None                # raw pose (x, y, theta) where n was pressed
+rec_points = []                  # waypoints as [forward mm, left mm] from that pose
+
+def _save_route():
+    try:
+        with open(SAVE_FILE, "w") as f:
+            json.dump(rec_points, f)
+    except OSError as e:
+        print("Could not save the route file:", e)
+
+def route_new():
+    global rec_origin, rec_points
+    rec_origin = (rx, ry, rth)
+    rec_points = []
+    print("New route started here. Drive with w/a/d and press m at each waypoint.")
+
+def route_mark():
+    global ROUTE
+    if rec_origin is None:
+        print("Press n first to start a route")
+        return
+    ox, oy, oth = rec_origin
+    dx, dy = rx - ox, ry - oy
+    c, s = math.cos(-oth), math.sin(-oth)
+    p = [round(dx * c - dy * s), round(dx * s + dy * c)]    # forward mm, left mm
+    if rec_points and math.hypot(p[0] - rec_points[-1][0], p[1] - rec_points[-1][1]) < MIN_WP_GAP_MM:
+        print("Too close to the last waypoint, ignored")
+        return
+    rec_points.append(p)
+    ROUTE = [tuple(q) for q in rec_points]
+    _save_route()
+    print(f"Waypoint {len(rec_points)} saved: forward {p[0]} mm, left {p[1]} mm")
+
+def route_undo():
+    global ROUTE
+    if not rec_points:
+        print("No waypoints to remove")
+        return
+    gone = rec_points.pop()
+    ROUTE = [tuple(q) for q in rec_points] if rec_points else PRESETS[AREA]["ROUTE"]
+    _save_route()
+    print(f"Removed waypoint {len(rec_points) + 1} {tuple(gone)}; {len(rec_points)} left")
+
+if LOAD_SAVED_ROUTE:
+    try:
+        with open(SAVE_FILE) as f:
+            rec_points = json.load(f)
+        if rec_points:
+            ROUTE = [tuple(q) for q in rec_points]
+            print("Loaded saved route:", ROUTE)
+    except (OSError, ValueError):
+        print("No saved route to load, using the preset")
+
+def wrap(a):
+    return (a + 180) % 360 - 180
+
+def start_route():
+    global navigating, wp_i, targets
+    c, s = math.cos(rth), math.sin(rth)
+    targets = [(rx + wx * c - wy * s, ry + wx * s + wy * c) for wx, wy in ROUTE]
+    navigating, wp_i = True, 0
+    print("Route started")
+
+def nav_step(dists, angs):
+    global navigating, wp_i
+    if wp_i >= len(targets):
+        navigating = False
+        print("Route finished")
+        return
+    gx, gy = targets[wp_i]
+    dx, dy = gx - rx, gy - ry
+    dist = math.hypot(dx, dy)
+    if dist < GOAL_TOL_MM:
+        wp_i += 1
+        print(f"Reached waypoint {wp_i} of {len(targets)}")
+        return
+    err = wrap(math.degrees(math.atan2(dy, dx) - rth))
+    if abs(err) > HEADING_TOL_DEG:
+        turn_deg(max(-NAV_TURN_MAX, min(NAV_TURN_MAX, err)))      # one turn, sized to the error
+        return
+    # lidar: nearest thing straight ahead (+/- 25 degrees)
+    ahead = [d for d, a in zip(dists, angs) if a < 25 or a > 335]
+    clear = (min(ahead) if ahead else 9999) - STOP_MARGIN_MM
+    if clear < 50:
+        navigating = False
+        ser.write(b"B\n")
+        print("Obstacle ahead: route stopped")
+        return
+    move_mm(min(NAV_STEP_MM, dist, clear))
+
+# ---------- Plot ----------
+plt.rcParams['keymap.save'] = []
+plt.rcParams['keymap.quit'] = []
+plt.ion()
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10, 5))
+blank = np.zeros((MAP_PIXELS, MAP_PIXELS))
+img_odo = ax1.imshow(blank, cmap='gray', vmin=0, vmax=255)
+img_lid = ax2.imshow(blank, cmap='gray', vmin=0, vmax=255)
+ax1.set_title('Lidar + odometry')
+ax2.set_title('Lidar only')
+dot, = ax1.plot([], [], 'ro', markersize=4)
+fig.canvas.mpl_connect('key_press_event', on_key)
+
+def as_image(mb):
+    return np.frombuffer(mb, dtype=np.uint8).reshape(MAP_PIXELS, MAP_PIXELS)
+
+def refresh():
+    slam_odo.getmap(mb_odo)
+    slam_lid.getmap(mb_lid)
+    img_odo.set_data(as_image(mb_odo))
+    img_lid.set_data(as_image(mb_lid))
+    x, y, th = slam_odo.getpos()
+    scale = MAP_PIXELS / (MAP_METERS * 1000.0)
+    dot.set_data([x * scale], [y * scale])
+
+# ---------- Lidar ----------
+def lidar_port():
+    while True:
+        ports = glob.glob('/dev/serial/by-id/*CP210*')
+        if ports:
+            return ports[0]
+        print("Waiting for the lidar...")
+        time.sleep(1)
+
+def open_lidar():
+    l = RPLidar(lidar_port(), timeout=3)
+    l.stop(); time.sleep(0.5)
+    l.reset(); time.sleep(1.5)
+    l.clean_input()
+    l.start_motor(); time.sleep(2)
+    return l
+
+print("Keys: z = mark zero, w/s = 100 mm, a/d = 15 deg, g = run route, x = stop (click the plot window first)")
+print("Record: n = new route here, m = save waypoint, u = undo last waypoint (then put the robot back on the start mark and press g)")
+print("e = fresh map: carry the robot to the start mark, press e, wait for 'SLAM ready', then z and g (never carry it while a map is building)")
+print("Area:", AREA, "| map", MAP_METERS, "m | range", MAX_DIST_MM, "mm | route", ROUTE)
+print("Speed:", SPEED, "| PWM", DRIVE_PWM, TURN_PWM, "| rolls", ROLL_FWD_TICKS, ROLL_TURN_TICKS,
+      "| nav step", NAV_STEP_MM, "mm | wait", SETTLE_WAIT_S, "s")
+lidar = open_lidar()
+count = 0
+settle = 0
+warm = WARMUP_SCANS
+try:
+    while True:
+        try:
+            for scan in lidar.iter_scans(max_buf_meas=5000):
+                drain()
+                if report_at and time.time() >= report_at:
+                    report_at = 0.0
+                    report()
+
+                dists, angs = [], []
+                for q, a, d in scan:
+                    if q > 0 and MIN_DIST_MM < d < MAX_DIST_MM:
+                        phi = math.radians((A0 - a) % 360)        # robot frame, left is positive
+                        x = d * math.cos(phi) + LIDAR_OFFSET_MM   # lidar is ahead of the axle
+                        y = d * math.sin(phi)
+                        dists.append(math.hypot(x, y))
+                        angs.append(math.degrees(math.atan2(y, x)) % 360)
+
+                if navigating and not busy and len(dists) > 20 and time.time() - last_done > SETTLE_WAIT_S:
+                    nav_step(dists, angs)                         # next route step
+
+                if len(dists) > MIN_SAMPLES:
+                    pc = pose_change()
+                    if pc is None:
+                        slam_odo.update(dists, scan_angles_degrees=angs)          # first scan
+                    else:
+                        dxy, dth, dt = pc
+                        moving_now = abs(dxy) > 1.0 or abs(dth) > 0.3
+                        if moving_now:
+                            accumulate(pc)                                        # no SLAM update mid-move
+                            settle = 4                                            # still scans mapped after it stops
+                        elif settle > 0 or warm > 0:
+                            slam_odo.update(dists, pose_change=take_acc(),        # the whole move, applied once
+                                            scan_angles_degrees=angs,
+                                            should_update_map=True)
+                            settle = max(0, settle - 1)
+                            if warm > 0:
+                                warm -= 1
+                                if warm == 0:
+                                    print("SLAM ready: press z, then g")
+                    slam_lid.update(dists, scan_angles_degrees=angs)              # lidar-only baseline always runs
+
+                count += 1
+                if count % 3 == 0:
+                    refresh()
+                plt.pause(0.001)
+                if not plt.fignum_exists(fig.number):
+                    raise KeyboardInterrupt                                       # window closed
+        except Exception as e:
+            print("Lidar hiccup:", e)
+            try:
+                lidar.stop()                 # stops scanning, the motor keeps spinning
+                lidar.clean_input()
+            except Exception:                # the port itself has gone, so reopen it
+                try:
+                    lidar.stop_motor(); lidar.disconnect()
+                except Exception:
+                    pass
+                time.sleep(1)
+                lidar = open_lidar()
+except KeyboardInterrupt:
+    pass
+finally:
+    try:
+        ser.write(b"B\n")
+    except Exception:
+        pass
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    for name, s, mb in (("odo", slam_odo, mb_odo), ("lidar", slam_lid, mb_lid)):
+        try:
+            s.getmap(mb)
+            plt.imsave(f"map_{name}_{stamp}.png", as_image(mb), cmap='gray')
+        except Exception:
+            pass
+    try:
+        lidar.stop(); lidar.stop_motor(); lidar.disconnect()
+    except Exception:
+        pass
+    ser.close()
+    print("Saved maps:", stamp)
