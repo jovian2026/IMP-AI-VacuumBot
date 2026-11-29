@@ -8,26 +8,46 @@ from rplidar import RPLidar
 # ---------- Settings ----------
 UNO_PORT = '/dev/ttyACM0'
 A0 = 179                      # lidar angle that points at the robot's front
-LIDAR_OFFSET_MM = 30        # + if the lidar is AHEAD of the wheel axle, - if behind
+LIDAR_OFFSET_MM = 30          # + if the lidar is AHEAD of the wheel axle, - if behind
 MM_PER_TICK = 0.230
 WHEELBASE_MM = 157.0
+
 # ---------- Area presets: change AREA to switch between places ----------
-AREA = "school"                 # "home" or "school"
+AREA = "school"               # "home" or "school"
 PRESETS = {
     "home":   dict(MAP_METERS=4, MAX_DIST_MM=3000,
                    ROUTE=[(300, 0), (300, -400), (0, -400), (0, 0)]),
     "school": dict(MAP_METERS=6, MAX_DIST_MM=4000,
-                   ROUTE=[(1000, 0), (1000, -1200), (0, -1200), (0, 0)]),
+                   ROUTE=[(1240, -1.1), (1185, 139.7), (0, -181.9), (828.7, -174.1)]),
 }
 MAP_PIXELS = 500
 MAP_METERS = PRESETS[AREA]["MAP_METERS"]
 MIN_SAMPLES = 80
 MIN_DIST_MM = 200
 MAX_DIST_MM = PRESETS[AREA]["MAX_DIST_MM"]
-DRIVE_PWM, TURN_PWM = 110, 100
-STEP_MM, STEP_DEG = 100, 15              # one press of w/s, one press of a/d
-ROLL_FWD_TICKS, ROLL_TURN_TICKS = 50, 29 # step goes too far -> raise, too short -> lower
-MAX_TURN_DPS = 40                        # no map updates while turning faster than this
+
+# ---------- Speed ----------
+SPEED = "fast"                # "normal" or "fast"
+PROFILES = {
+    "normal": dict(DRIVE_PWM=110, TURN_PWM=100, ROLL_FWD_TICKS=50, ROLL_TURN_TICKS=29,
+                   MM_PER_TICK=0.230, WHEELBASE_MM=157.0),
+    "fast":   dict(DRIVE_PWM=160, TURN_PWM=130, ROLL_FWD_TICKS=64, ROLL_TURN_TICKS=34, #calibrated
+                   MM_PER_TICK=0.250, WHEELBASE_MM=171.0),
+}
+DRIVE_PWM = PROFILES[SPEED]["DRIVE_PWM"]
+TURN_PWM = PROFILES[SPEED]["TURN_PWM"]
+ROLL_FWD_TICKS = PROFILES[SPEED]["ROLL_FWD_TICKS"]    # step goes too far -> raise, too short -> lower
+ROLL_TURN_TICKS = PROFILES[SPEED]["ROLL_TURN_TICKS"]
+MM_PER_TICK = PROFILES[SPEED]["MM_PER_TICK"]          # overrides the two values near the top
+WHEELBASE_MM = PROFILES[SPEED]["WHEELBASE_MM"]
+
+STEP_MM, STEP_DEG = 100, 15   # manual keys: w/s = 100 mm, a/d = 15 degrees
+NAV_STEP_MM = 300             # route follower: longest straight step
+NAV_TURN_MAX = 90             # route follower: biggest single turn
+HEADING_TOL_DEG = 7           # turn only if the heading is off by more than this
+GOAL_TOL_MM = 60              # waypoint reached inside this distance
+STOP_MARGIN_MM = 150          # stay this far from anything the lidar sees ahead
+SETTLE_WAIT_S = 0.2           # pause after each step (0.0 = none, 0.5 = cleaner maps)
 
 # ---------- SLAM: one with odometry, one lidar-only ----------
 slam_odo = RMHC_SLAM(LaserModel(), MAP_PIXELS, MAP_METERS,
@@ -157,7 +177,6 @@ def on_key(event):
 
 # ---------- Waypoint route: key g starts it from where the robot stands, x stops ----------
 ROUTE = PRESETS[AREA]["ROUTE"]
-GOAL_TOL_MM, OBST_MM = 60, 250
 navigating, wp_i, targets, last_done = False, 0, [], 0.0
 
 def wrap(a):
@@ -184,15 +203,18 @@ def nav_step(dists, angs):
         print(f"Reached waypoint {wp_i} of {len(targets)}")
         return
     err = wrap(math.degrees(math.atan2(dy, dx) - rth))
-    if abs(err) > 10:
-        turn_deg(STEP_DEG if err > 0 else -STEP_DEG)
+    if abs(err) > HEADING_TOL_DEG:
+        turn_deg(max(-NAV_TURN_MAX, min(NAV_TURN_MAX, err)))      # one turn, sized to the error
         return
-    if any(d < OBST_MM for d, a in zip(dists, angs) if a < 25 or a > 335):
+    # lidar: nearest thing straight ahead (+/- 25 degrees)
+    ahead = [d for d, a in zip(dists, angs) if a < 25 or a > 335]
+    clear = (min(ahead) if ahead else 9999) - STOP_MARGIN_MM
+    if clear < 50:
         navigating = False
         ser.write(b"B\n")
         print("Obstacle ahead: route stopped")
         return
-    move_mm(min(STEP_MM, dist))
+    move_mm(min(NAV_STEP_MM, dist, clear))
 
 # ---------- Plot ----------
 plt.rcParams['keymap.save'] = []
@@ -238,6 +260,8 @@ def open_lidar():
 
 print("Keys: z = mark zero, w/s = 100 mm, a/d = 15 deg, g = run route, x = stop (click the plot window first)")
 print("Area:", AREA, "| map", MAP_METERS, "m | range", MAX_DIST_MM, "mm | route", ROUTE)
+print("Speed:", SPEED, "| PWM", DRIVE_PWM, TURN_PWM, "| rolls", ROLL_FWD_TICKS, ROLL_TURN_TICKS,
+      "| nav step", NAV_STEP_MM, "mm | wait", SETTLE_WAIT_S, "s")
 lidar = open_lidar()
 count = 0
 settle = 0
@@ -259,8 +283,8 @@ try:
                         dists.append(math.hypot(x, y))
                         angs.append(math.degrees(math.atan2(y, x)) % 360)
 
-                if navigating and not busy and len(dists) > 20 and time.time() - last_done > 0.8:
-                    nav_step(dists, angs)                         # next route step once the SLAM has settled
+                if navigating and not busy and len(dists) > 20 and time.time() - last_done > SETTLE_WAIT_S:
+                    nav_step(dists, angs)                         # next route step
 
                 if len(dists) > MIN_SAMPLES:
                     pc = pose_change()
@@ -276,7 +300,9 @@ try:
                                             scan_angles_degrees=angs,
                                             should_update_map=not moving_now)
                             if not moving_now:
-                                settle -= 1
+                                settle = max(0, settle -1)
+                        if count == 30:
+                            print("SLAM ready: press z, then g")
                     slam_lid.update(dists, scan_angles_degrees=angs)              # lidar-only baseline always runs
 
                 count += 1
