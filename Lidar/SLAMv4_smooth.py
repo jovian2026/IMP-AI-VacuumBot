@@ -14,16 +14,19 @@ MM_PER_TICK = 0.230
 WHEELBASE_MM = 157.0
 
 # ---------- Area presets: change AREA to switch between places ----------
-AREA = "home"               # "home" or "school"
+AREA = "home"               # "home", "school" or "test" (test = one 90 degree turn + 300 mm, to check the turning)
 PRESETS = {
     "home":   dict(MAP_METERS=4, MAX_DIST_MM=3000,
                    ROUTE=[(398, 3.1), (0, -82.4), (592, 0), (327.8, -199)]),
     "school": dict(MAP_METERS=6, MAX_DIST_MM=4000,
                    ROUTE=[(1240, -1.1), (1185, 139.7), (0, -181.9), (828.7, -174.1)]),
+    "test":   dict(MAP_METERS=4, MAX_DIST_MM=3000,
+                   ROUTE=[(0, -300)]),          # turn right 90 degrees, then drive 300 mm
 }
 MAP_PIXELS = 500
 MAP_METERS = PRESETS[AREA]["MAP_METERS"]
 MIN_SAMPLES = 80
+MAX_POINTS = 360              # BreezySLAM's buffers hold 360 points; more than that corrupts memory and crashes Python
 MIN_DIST_MM = 200
 MAX_DIST_MM = PRESETS[AREA]["MAX_DIST_MM"]
 
@@ -44,15 +47,15 @@ WHEELBASE_MM = PROFILES[SPEED]["WHEELBASE_MM"]
 
 STEP_MM, STEP_DEG = 100, 15   # manual keys: w/s = 100 mm, a/d = 15 degrees
 NAV_STEP_MM = 300             # route follower: longest straight step
-NAV_TURN_MAX = 90             # route follower: biggest single turn
+NAV_TURN_MAX = 30             # route follower: biggest single turn (small turns let SLAM re-lock between steps)
 HEADING_TOL_DEG = 7           # turn only if the heading is off by more than this
 GOAL_TOL_MM = 60              # waypoint reached inside this distance
 STOP_MARGIN_MM = 150          # stay this far from anything the lidar sees ahead
-SETTLE_WAIT_S = 0.2           # pause after each step (0.0 = none, 0.5 = cleaner maps)
+SETTLE_WAIT_S = 0.6           # pause after each step: SLAM needs ~4 still scans (about 0.5 s) to re-lock
 WARMUP_SCANS = 30             # still scans mapped at the start (and after e) before the robot moves
 
 # ---------- Recorded route (keys n / m / u) ----------
-SAVE_FILE = "saved_route.json"
+SAVE_FILE = "saved_route.json" if AREA == "home" else f"saved_route_{AREA}.json"
 LOAD_SAVED_ROUTE = True      # True = start with the route saved last time instead of the preset
 MIN_WP_GAP_MM = 50            # a new waypoint closer than this to the last one is ignored
 
@@ -256,7 +259,7 @@ def route_undo():
     _save_route()
     print(f"Removed waypoint {len(rec_points) + 1} {tuple(gone)}; {len(rec_points)} left")
 
-if LOAD_SAVED_ROUTE:
+if LOAD_SAVED_ROUTE and AREA != "test":     # the test area always uses its own one-point route
     try:
         with open(SAVE_FILE) as f:
             rec_points = json.load(f)
@@ -353,6 +356,7 @@ print("Speed:", SPEED, "| PWM", DRIVE_PWM, TURN_PWM, "| rolls", ROLL_FWD_TICKS, 
       "| nav step", NAV_STEP_MM, "mm | wait", SETTLE_WAIT_S, "s")
 lidar = open_lidar()
 count = 0
+few = 0
 settle = 0
 warm = WARMUP_SCANS
 try:
@@ -372,6 +376,11 @@ try:
                         y = d * math.sin(phi)
                         dists.append(math.hypot(x, y))
                         angs.append(math.degrees(math.atan2(y, x)) % 360)
+
+                if len(dists) > MAX_POINTS:                       # keep evenly spaced points only
+                    keep = np.linspace(0, len(dists) - 1, MAX_POINTS).astype(int)
+                    dists = [dists[i] for i in keep]
+                    angs = [angs[i] for i in keep]
 
                 if navigating and not busy and len(dists) > 20 and time.time() - last_done > SETTLE_WAIT_S:
                     nav_step(dists, angs)                         # next route step
@@ -396,6 +405,10 @@ try:
                                     if warm == 0:
                                         print("SLAM ready: press z, then g")
                     slam_lid.update(dists, scan_angles_degrees=angs)              # lidar-only baseline always runs
+                else:
+                    few += 1
+                    if few % 10 == 1:
+                        print(f"Few lidar points ({len(dists)}), SLAM skipped this scan")
 
                 count += 1
                 if count % 3 == 0:
