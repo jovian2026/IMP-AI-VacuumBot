@@ -1,4 +1,4 @@
-## SLAM route follower + IR wall guard (no dashboard)
+## SLAM route follower + IR wall guard v2 with obstacle avoidance
 import glob, time, math, json, serial
 import numpy as np
 import matplotlib.pyplot as plt
@@ -57,6 +57,10 @@ HEADING_TOL_DEG = 7           # turn only if the heading is off by more than thi
 GOAL_TOL_MM = 60              # waypoint reached inside this distance
 STOP_MARGIN_MM = 150          # stay this far from anything the lidar sees ahead
 SETTLE_WAIT_S = 0.6           # pause after each step: SLAM needs ~4 still scans (about 0.5 s) to re-lock
+MAX_AVOID = 3                 # IR front wall: back up, turn away and sidestep this many times per waypoint, then stop the route
+AVOID_BACK_MM = 80            # how far to reverse (there is no rear sensor, so keep it short)
+AVOID_TURN_DEG = 20           # how far to turn away from the wall
+AVOID_FWD_MM = 150            # sidestep distance before aiming at the waypoint again
 WARMUP_SCANS = 30             # still scans mapped at the start (and after e) before the robot moves
 
 # ---------- Recorded route (keys n / m / u) ----------
@@ -236,6 +240,7 @@ def on_key(event):
 # ---------- Waypoint route: key g starts it from where the robot stands, x stops ----------
 ROUTE = PRESETS[AREA]["ROUTE"]
 navigating, wp_i, targets, last_done = False, 0, [], 0.0
+avoid_n, pending_turn, detour = 0, None, False     # IR wall avoidance state
 
 # ---------- Record a route by driving it: n = new, m = save waypoint, u = undo ----------
 rec_origin = None                # raw pose (x, y, theta) where n was pressed
@@ -295,24 +300,48 @@ def wrap(a):
     return (a + 180) % 360 - 180
 
 def start_route():
-    global navigating, wp_i, targets
+    global navigating, wp_i, targets, avoid_n, pending_turn, detour
+    avoid_n, pending_turn, detour = 0, None, False
     c, s = math.cos(rth), math.sin(rth)
     targets = [(rx + wx * c - wy * s, ry + wx * s + wy * c) for wx, wy in ROUTE]
     navigating, wp_i = True, 0
     print("Route started")
 
+def away_deg(err):
+    """Turn (degrees, + = left) that points the robot away from the wall the IR sensors see."""
+    s = ir.state()
+    if s["FRONT_L"] and not s["FRONT_R"]:
+        return -AVOID_TURN_DEG            # wall on the left, turn right
+    if s["FRONT_R"] and not s["FRONT_L"]:
+        return AVOID_TURN_DEG
+    if s["LEFT"] and not s["RIGHT"]:
+        return -AVOID_TURN_DEG
+    if s["RIGHT"] and not s["LEFT"]:
+        return AVOID_TURN_DEG
+    return AVOID_TURN_DEG if err >= 0 else -AVOID_TURN_DEG     # both front sensors: turn toward the waypoint side
+
 def nav_step(dists, angs):
-    global navigating, wp_i
+    global navigating, wp_i, avoid_n, pending_turn, detour
     if wp_i >= len(targets):
         navigating = False
         print("Route finished")
         return
+    if pending_turn is not None:                     # step 2 of the IR avoidance: turn away
+        d, pending_turn, detour = pending_turn, None, True
+        turn_deg(d)
+        return
+    if detour:                                       # step 3: sidestep along the new heading, then aim at the waypoint again
+        detour = False
+        if not ir_front():
+            move_mm(AVOID_FWD_MM)
+            return
     gx, gy = targets[wp_i]
     dx, dy = gx - rx, gy - ry
     dist = math.hypot(dx, dy)
     if dist < GOAL_TOL_MM:
         wp_i += 1
         print(f"Reached waypoint {wp_i} of {len(targets)}")
+        avoid_n = 0
         if ir is not None:
             ir.reset_nudges()
         return
@@ -321,9 +350,15 @@ def nav_step(dists, angs):
         turn_deg(max(-NAV_TURN_MAX, min(NAV_TURN_MAX, err)))      # one turn, sized to the error
         return
     if ir_front():                                   # something the lidar cannot see (too close or too low)
-        navigating = False
-        ser.write(b"B\n")
-        print("IR: wall ahead, route stopped")
+        if avoid_n >= MAX_AVOID:
+            navigating = False
+            ser.write(b"B\n")
+            print(f"IR: wall still ahead after {MAX_AVOID} tries, route stopped")
+            return
+        avoid_n += 1
+        pending_turn = away_deg(err)
+        print(f"IR: wall ahead, backing up {AVOID_BACK_MM} mm then turning {pending_turn} deg ({avoid_n}/{MAX_AVOID})")
+        move_mm(-AVOID_BACK_MM)
         return
     if ir is not None:
         d = ir.try_nudge()                           # a side sensor sees a wall a few cm away: turn slightly away

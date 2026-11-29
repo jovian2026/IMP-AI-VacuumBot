@@ -27,7 +27,7 @@ PINS = {"FRONT_L": 17, "FRONT_R": 27, "LEFT": 22, "RIGHT": 23}
 ACTIVE_LOW = True      # FC-51 pulls its output LOW when it sees an object
 POLL_S = 0.02          # 50 Hz
 DEBOUNCE = 3           # this many agreeing reads before a state change counts
-NUDGE_DEG = 10         # turn this much away from a close side wall
+NUDGE_DEG = 5          # turn this much away from a close side wall (keep below HEADING_TOL_DEG)
 MAX_NUDGES = 4         # per waypoint
 
 
