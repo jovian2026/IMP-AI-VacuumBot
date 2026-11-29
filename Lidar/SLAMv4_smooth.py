@@ -1,4 +1,4 @@
-## SLAM with waypoint save control using keyboard to save each points with new route creation (refresh maps with abutton)
+## SLAM with waypoint save control using keyboard to save each points with new route creation (refresh maps with a button fix large smearings)
 import glob, time, math, json, serial
 import numpy as np
 import matplotlib.pyplot as plt
@@ -25,7 +25,11 @@ PRESETS = {
 }
 MAP_PIXELS = 500
 MAP_METERS = PRESETS[AREA]["MAP_METERS"]
-MIN_SAMPLES = 80
+MIN_SAMPLES = 50              # fewer valid lidar points than this: SLAM is skipped and the pose follows odometry only
+REAR_MASK_DEG = 50            # ignore this wide a cone straight behind the robot (you and the cables); 0 = off
+SIGMA_XY_MM = 20              # how far SLAM may move the pose away from the wheel odometry per scan (was 40)
+SIGMA_THETA_DEG = 3           # same for heading (was 5). Smaller = trust the wheels more
+MOVE_WITH_SLAM = True         # True = scan-match while driving (best run so far). False = wheels while driving, tried once and was worse
 MAX_POINTS = 360              # BreezySLAM's buffers hold 360 points; more than that corrupts memory and crashes Python
 MIN_DIST_MM = 200
 MAX_DIST_MM = PRESETS[AREA]["MAX_DIST_MM"]
@@ -63,7 +67,7 @@ MIN_WP_GAP_MM = 50            # a new waypoint closer than this to the last one 
 def new_slam(with_sigma):
     kw = dict(map_quality=50, hole_width_mm=150, random_seed=9999)   # hole width for thinner walls
     if with_sigma:
-        kw.update(sigma_xy_mm=40, sigma_theta_degrees=5)             # keep it close to the odometry
+        kw.update(sigma_xy_mm=SIGMA_XY_MM, sigma_theta_degrees=SIGMA_THETA_DEG)             # keep it close to the odometry
     return RMHC_SLAM(LaserModel(), MAP_PIXELS, MAP_METERS, **kw)
 
 slam_odo = new_slam(True)
@@ -351,6 +355,7 @@ def open_lidar():
 print("Keys: z = mark zero, w/s = 100 mm, a/d = 15 deg, g = run route, x = stop (click the plot window first)")
 print("Record: n = new route here, m = save waypoint, u = undo last waypoint (then put the robot back on the start mark and press g)")
 print("e = fresh map: carry the robot to the start mark, press e, wait for 'SLAM ready', then z and g (never carry it while a map is building)")
+print("Rear mask:", REAR_MASK_DEG, "deg | sigma", SIGMA_XY_MM, "mm", SIGMA_THETA_DEG, "deg | scan matching while driving:", MOVE_WITH_SLAM)
 print("Area:", AREA, "| map", MAP_METERS, "m | range", MAX_DIST_MM, "mm | route", ROUTE)
 print("Speed:", SPEED, "| PWM", DRIVE_PWM, TURN_PWM, "| rolls", ROLL_FWD_TICKS, ROLL_TURN_TICKS,
       "| nav step", NAV_STEP_MM, "mm | wait", SETTLE_WAIT_S, "s")
@@ -377,6 +382,11 @@ try:
                         dists.append(math.hypot(x, y))
                         angs.append(math.degrees(math.atan2(y, x)) % 360)
 
+                if REAR_MASK_DEG > 0:                             # drop the cone behind the robot (180 deg = straight back)
+                    ok = [i for i, a in enumerate(angs) if abs(a - 180) > REAR_MASK_DEG / 2]
+                    dists = [dists[i] for i in ok]
+                    angs = [angs[i] for i in ok]
+
                 if len(dists) > MAX_POINTS:                       # keep evenly spaced points only
                     keep = np.linspace(0, len(dists) - 1, MAX_POINTS).astype(int)
                     dists = [dists[i] for i in keep]
@@ -394,7 +404,13 @@ try:
                         moving_now = abs(dxy) > 1.0 or abs(dth) > 0.3
                         if moving_now:
                             settle = 4                                            # still scans mapped after it stops
-                        if moving_now or settle > 0 or warm > 0:
+                        if moving_now and not MOVE_WITH_SLAM:
+                            pos = slam_odo.position                               # drive on the wheels, no scan matching
+                            th = math.radians(pos.theta_degrees)
+                            pos.x_mm += dxy * math.cos(th)
+                            pos.y_mm += dxy * math.sin(th)
+                            pos.theta_degrees += dth
+                        elif moving_now or settle > 0 or warm > 0:
                             slam_odo.update(dists, pose_change=pc,                # small pose change every scan
                                             scan_angles_degrees=angs,
                                             should_update_map=not moving_now)     # map only from still scans
@@ -406,9 +422,16 @@ try:
                                         print("SLAM ready: press z, then g")
                     slam_lid.update(dists, scan_angles_degrees=angs)              # lidar-only baseline always runs
                 else:
+                    pc = pose_change()                                                # keep following the wheels
+                    if pc is not None:
+                        pos = slam_odo.position
+                        th = math.radians(pos.theta_degrees)
+                        pos.x_mm += pc[0] * math.cos(th)
+                        pos.y_mm += pc[0] * math.sin(th)
+                        pos.theta_degrees += pc[1]
                     few += 1
                     if few % 10 == 1:
-                        print(f"Few lidar points ({len(dists)}), SLAM skipped this scan")
+                        print(f"Few lidar points ({len(dists)}): odometry only, {few} scans so far")
 
                 count += 1
                 if count % 3 == 0:
