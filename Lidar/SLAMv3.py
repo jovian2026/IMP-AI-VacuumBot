@@ -13,10 +13,10 @@ MM_PER_TICK = 0.230
 WHEELBASE_MM = 157.0
 
 # ---------- Area presets: change AREA to switch between places ----------
-AREA = "school"               # "home" or "school"
+AREA = "home"               # "home" or "school"
 PRESETS = {
     "home":   dict(MAP_METERS=4, MAX_DIST_MM=3000,
-                   ROUTE=[(300, 0), (300, -400), (0, -400), (0, 0)]),
+                   ROUTE=[(398, 3.1), (0, -82.4), (592.5, 0), (327.8, -199)]),
     "school": dict(MAP_METERS=6, MAX_DIST_MM=4000,
                    ROUTE=[(1240, -1.1), (1185, 139.7), (0, -181.9), (828.7, -174.1)]),
 }
