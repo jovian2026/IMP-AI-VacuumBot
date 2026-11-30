@@ -26,13 +26,13 @@ from pathlib import Path
 
 import numpy as np
 
-MODEL = "ei-imp_vacuum_floorclassifier-transfer-learning-tensorflow-lite-float32-model.3.lite"           # looked up next to this file, then in the current folder
+MODEL = "ei-imp_vacuum_floorclassifier-transfer-learning-tensorflow-lite-float32-model.3.lite"    # look up for model file
 LABELS = ["carpet", "concrete", "marble", "wood"]      # Edge Impulse = alphabetical order
 CONF_MIN, WINDOW, VOTES = 0.80, 10, 7                  # same smoothing as the preview script
 HZ = 4                                                 # classifications per second (keeps the CPU free for SLAM)
 
 LEVEL_OF = {"marble": "low", "wood": "medium", "concrete": "medium", "carpet": "high"}
-DUTY = {"low": 30, "medium": 65, "high": 90}           # <-- EDIT to your Table 5-9 duties (keep high below 100)
+DUTY = {"low": 43, "medium": 59, "high": 75}           # <-- EDIT to your Table 5-9 duties (keep high below 100)
 DEFAULT_LEVEL = "low"                                  # used until a floor has been stable
 
 
@@ -47,6 +47,8 @@ class FloorSuction:
         self._run = False
         self._thread = None
         self._cam = None
+        self.frame = None                                   # last centre-cropped BGR frame (for a preview window)
+        self.probs = None                                   # last 4 class probabilities
 
     # ---- model + camera (only imported on the Pi) ----------------------------------------------
     def _open(self):
@@ -70,7 +72,9 @@ class FloorSuction:
             h, w = bgr.shape[:2]
             s = min(h, w)
             y0, x0 = (h - s) // 2, (w - s) // 2
-            rgb = cv2.cvtColor(bgr[y0:y0 + s, x0:x0 + s], cv2.COLOR_BGR2RGB)
+            crop = bgr[y0:y0 + s, x0:x0 + s]
+            self.frame = crop.copy()
+            rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
             x = cv2.resize(rgb, (W, H)).astype(np.float32) / 255.0
             interp.set_tensor(inp["index"], x[None])
             interp.invoke()
@@ -81,6 +85,7 @@ class FloorSuction:
     # ---- one classification step (also used by the tests) ---------------------------------------
     def step(self):
         p = np.asarray(self._predict())
+        self.probs = p
         label, conf = LABELS[int(p.argmax())], float(p.max())
         if conf >= CONF_MIN:
             self._history.append(label)
