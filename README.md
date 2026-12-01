@@ -1,5 +1,5 @@
 # AI-Powered Autonomous Vacuum Cleaner with Adaptive Floor Robot
-6-month UH IMP project — an autonomous vacuum robot
+12 weeksUH IMP project — an autonomous vacuum robot
 using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
 **Progress on Project:** Build and testing complete for the defence (2 Dec 2026) — odometry calibrated on the new chassis, SLAM + odometry mapping working, autonomous waypoint following with IR wall sensors working, floor classifier running live and linked to suction control, ArUco dock detection working, Flask dashboard built <br>
 **Components:** all bought and assembled <br>
