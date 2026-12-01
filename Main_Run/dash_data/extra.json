@@ -1,0 +1,1 @@
+{"ir": {"FRONT_L": false, "LEFT": false, "RIGHT": false, "FRONT_R": false}, "floor": "concrete", "floor_conf": 1.0, "suction_level": "medium", "floor_probs": {"carpet": 0.0, "concrete": 1.0, "marble": 0.0, "wood": 0.0}, "suction_pct": 0, "brush_pct": 0, "ts": 1796149285.8185375}
