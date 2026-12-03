@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 # ---------- Settings ----------
 UNO_PORT = '/dev/ttyACM0'
 A0 = 179                      # lidar angle that points at the robot's
-LIDAR_OFFSET_MM = 0          # + if the lidar is AHEAD of the wheel axle, - if behind
+LIDAR_OFFSET_MM = 10          # + if the lidar is AHEAD of the wheel axle, - if behind
 MM_PER_TICK = 0.230
 WHEELBASE_MM = 157.0
 
@@ -33,6 +33,7 @@ PRESETS = {
 MAP_PIXELS = 500
 MAP_METERS = PRESETS[AREA]["MAP_METERS"]
 SUCTION_ON = True              # send the blower duty to the Uno as S,<percent> (the Uno must understand S, see uno_suction_patch.txt)
+HOME_AFTER_ROUTE = False        # True: when the route finishes, go to the ArUco dock by itself (key h does it any time)
 BRUSH_ON = True                # run the brush roller while the route runs
 BRUSH_PCT = 40                 # brush speed in percent (tune with brush_pwm.py first; start low)
 SUCTION_REFRESH_S = 1.0       # the Uno switches the blower off if it hears nothing for 3 s
@@ -67,10 +68,10 @@ HEADING_TOL_DEG = 7           # turn only if the heading is off by more than thi
 GOAL_TOL_MM = 60              # waypoint reached inside this distance
 STOP_MARGIN_MM = 150          # stay this far from anything the lidar sees ahead
 SETTLE_WAIT_S = 0.6           # pause after each step: SLAM needs ~4 still scans (about 0.5 s) to re-lock
-MAX_AVOID = 3                 # IR front wall: back up, turn away and sidestep this many times per waypoint, then stop the route
-AVOID_BACK_MM = 80            # how far to reverse (there is no rear sensor, so keep it short)
-AVOID_TURN_DEG = 20           # how far to turn away from the wall
-AVOID_FWD_MM = 150            # sidestep distance before aiming at the waypoint again
+MAX_AVOID = 7                 # IR front wall: back up, turn away and sidestep this many times per waypoint, then stop the route
+AVOID_BACK_MM = 130         # how far to reverse (there is no rear sensor, so keep the area behind the robot clear)
+AVOID_TURN_DEG = 40          # how far to turn away from the wall
+AVOID_FWD_MM = 100            # sidestep distance before aiming at the waypoint again
 WARMUP_SCANS = 30             # still scans mapped at the start (and after e) before the robot moves
 
 # ---------- Recorded route (keys n / m / u) ----------
@@ -125,6 +126,7 @@ except Exception as e:
     brush = None
     print("Brush OFF:", e)
 manual_brush = False             # key v = brush test while the robot is parked
+go_home = False                  # key h / dashboard button: stop, release camera and Uno, then run aruco_dock.py
 
 def brush_pct():
     return BRUSH_PCT if (BRUSH_ON and (navigating or manual_brush)) else 0
@@ -245,7 +247,7 @@ def turn_deg(deg, pwm=TURN_PWM):
     busy, busy_since = True, time.time()
 
 def on_key(event):
-    global busy, navigating, manual_blower, manual_brush
+    global busy, navigating, manual_blower, manual_brush, go_home
     k = event.key
     if k == 'x':
         ser.write(b"B\n")
@@ -256,6 +258,12 @@ def on_key(event):
             brush.set(0)                     # brush off too
         busy = False
         navigating = False                   # also cancels a running route
+        return
+    if k == 'h':                             # go home: search for the ArUco marker and dock (aruco_dock.py)
+        ser.write(b"B\n")
+        navigating = False
+        go_home = True
+        print("Going home: stopping here, then aruco_dock.py takes over")
         return
     if k == 'g':
         start_route()                        # run the waypoint route from where the robot stands
@@ -386,10 +394,13 @@ def away_deg(err):
     return AVOID_TURN_DEG if err >= 0 else -AVOID_TURN_DEG     # both front sensors: turn toward the waypoint side
 
 def nav_step(dists, angs):
-    global navigating, wp_i, avoid_n, pending_turn, detour
+    global navigating, wp_i, avoid_n, pending_turn, detour, go_home
     if wp_i >= len(targets):
         navigating = False
         print("Route finished")
+        if HOME_AFTER_ROUTE:
+            go_home = True
+            print("Going home: aruco_dock.py takes over")
         return
     if pending_turn is not None:                     # step 2 of the IR avoidance: turn away
         d, pending_turn, detour = pending_turn, None, True
@@ -504,11 +515,12 @@ try:
                 cmd = read_command()                              # typed on the dashboard
                 if cmd == 'x':
                     ser.write(b"B\n"); busy = False; navigating = False; manual_blower = False; manual_brush = False
+                    go_home = False
                 elif cmd == 'g' and not navigating and not busy and warm == 0:
                     start_route()
                 elif cmd == 'e' and not navigating and not busy:
                     reset_map()
-                elif cmd and cmd in 'wasdzbv':                     # manual drive / zero / blower test from the dashboard
+                elif cmd and cmd in 'wasdzbvh':                     # manual drive / zero / blower test from the dashboard
                     if cmd in 'wasd' and navigating:
                         pass                                      # no manual driving while a route runs (press STOP first)
                     else:
@@ -522,6 +534,8 @@ try:
                 if d != suction_sent or time.time() - suction_t > SUCTION_REFRESH_S:
                     ser.write(f"S,{d}\n".encode())
                     suction_sent, suction_t = d, time.time()
+                if go_home:
+                    raise KeyboardInterrupt                   # leave the loop; the code at the end starts aruco_dock.py
                 if brush is not None:
                     brush.set(brush_pct())                    # off unless the route runs or key v / dashboard test
                 if time.time() - ir_pub_at > 1.0:
@@ -651,3 +665,13 @@ finally:
         ir.stop()
     pub.log_session(AREA, SPEED, wp_i if targets else 0, len(ROUTE), stamp)
     print("Saved maps:", stamp)
+
+# ---------- Homing: hand over to the tested aruco_dock.py (separate process, so camera and Uno port are free) ----------
+if go_home:
+    import subprocess, sys
+    print("Homing: starting aruco_dock.py (Ctrl+C stops). The dashboard shows offline until it ends.")
+    time.sleep(1.5)                                          # let the camera and the Uno port settle
+    try:
+        subprocess.run([sys.executable, str(HERE / "aruco_dock.py")], cwd=str(HERE))
+    except KeyboardInterrupt:
+        print("Homing stopped by user")

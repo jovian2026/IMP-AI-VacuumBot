@@ -214,7 +214,7 @@ def api_saved(name):
 @app.route("/api/command", methods=["POST"])
 def api_command():
     cmd = (request.get_json(silent=True) or {}).get("cmd", "")
-    if cmd not in ("x", "g", "e", "w", "a", "s", "d", "z", "b", "v"):
+    if cmd not in ("x", "g", "e", "w", "a", "s", "d", "z", "b", "v", "h"):
         abort(400)
     if cmd != "x" and not ALLOW_START:
         abort(403)                       # starting the robot from the web is off unless --allow-start
@@ -355,7 +355,7 @@ canvas{width:100%;display:block;border-radius:8px;background:var(--bg)}
         <button data-c="a">&#9664;<small>A left</small></button><button data-c="s">&#9660;<small>S back</small></button><button data-c="d">&#9654;<small>D right</small></button>
       </div>
       <div class="chips" style="margin-top:10px">
-        <button data-c="z">Mark zero</button><button data-c="b" id="bblow">Blower test</button><button data-c="v">Brush test</button>
+        <button data-c="z">Mark zero</button><button data-c="b" id="bblow">Blower test</button><button data-c="v">Brush test</button><button id="bhome">Go home (ArUco)</button>
         <button id="bgo">Start route</button><button id="bfresh">Fresh map</button></div>
     </div>
     <div class="sub" id="ctlnote" style="margin-top:10px">Driving and starting from the web is switched off (safer). Start dashboard.py with --allow-start to turn it on.</div>
@@ -441,6 +441,7 @@ let manualOn=false;
 document.querySelectorAll('#manual [data-c]').forEach(b=>b.onclick=()=>cmd(b.dataset.c));
 document.addEventListener('keydown',e=>{if(!manualOn||e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;const k=e.key.toLowerCase();if('wasdx'.includes(k)&&k.length===1){e.preventDefault();cmd(k)}});
 $('bgo').onclick=()=>{if(confirm('Start the route now? Make sure the robot is on the start mark and the path is clear.'))cmd('g')};
+$('bhome').onclick=()=>{if(confirm('Stop here and search for the ArUco marker to dock? The dashboard goes offline until docking ends.'))cmd('h')};
 $('bfresh').onclick=()=>{if(confirm('Erase the maps and start a fresh one? The robot must be still on the start mark.'))cmd('e')};
 
 async function history(){

@@ -58,7 +58,7 @@ def set_extra(**values):
 
 def read_command():
     """A command from the dashboard: x stop, g start route, e fresh map, w/a/s/d one manual step,
-    z mark zero, b blower test on/off, v brush test on/off. None if none."""
+    z mark zero, b blower test on/off, v brush test on/off, h go home (ArUco dock). None if none."""
     path = DATA / "command.txt"
     if not path.exists():
         return None
@@ -67,7 +67,7 @@ def read_command():
         path.unlink()
     except OSError:
         return None
-    return cmd if cmd in ("g", "x", "e", "w", "a", "s", "d", "z", "b", "v") else None
+    return cmd if cmd in ("g", "x", "e", "w", "a", "s", "d", "z", "b", "v", "h") else None
 
 
 class Publisher:
