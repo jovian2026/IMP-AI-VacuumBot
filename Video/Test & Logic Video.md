@@ -10,10 +10,15 @@
 [*Odometry Integration with Pi*] (https://youtu.be/VMF_AwEf1Oc) <br>
 [*Floor Classifier with Teachables Machines*] (https://youtu.be/pxcrNFD2rJc) <br>
 [*Floor Classifier with EI(edge impulse)*] (https://youtu.be/8_boRrpqqgw) <br>
+[*4xIR Sesnor test*] (https://youtu.be/ts627-3d3UA)
 [*Docking V1*] (https://youtu.be/nw7lUiVE99o) <br>
 [*Floor Classifier with Suction Demo logic*] (https://youtu.be/zB4ugXjan3M) <br>
 [*Vacuum BrushMotor Arudino test run*] (https://youtu.be/U6gCxW3NZlk) <br>
 
-<ins>**SLAM Logic and Videos**</ins> 
-[*SLAM&IR Guardobstacle avoidance*] (https://youtu.be/EjPpdyKNxvE)
+<ins>**SLAM Logic and Videos**</ins> <br>
+[**SLAM&IR Guardobstacle avoidance**] (https://youtu.be/EjPpdyKNxvE)
+[**SLAM&IR Guardobstacle avoidance thonny view**] (https://youtu.be/zvEZlleAz88)
+[**SLAM tested in Home Setup new route**] (https://youtube.com/shorts/coTlbtcqZC0?feature=share)
+[**SLAM tested in Home Setup**] (https://youtube.com/shorts/paTDldfE4cU)
+[**SLAM tested in School lab**] (https://youtu.be/1uOl61slhUA)
 
