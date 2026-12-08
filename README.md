@@ -1,9 +1,11 @@
 # AI-Powered Autonomous Vacuum Cleaner with Adaptive Floor Robot
-6-month UH IMP project — an autonomous vacuum robot
+UH IMP project (12-week implementation phase) — an autonomous vacuum robot
 using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
-**Progress on Project:** Build and testing complete for the defence (2 Dec 2026) — odometry calibrated on the new chassis, SLAM + odometry mapping working, autonomous waypoint following with IR wall sensors working, floor classifier running live and linked to suction control, ArUco dock detection working, Flask dashboard built <br>
-**Components:** all bought and assembled <br>
+**Progress on Project:** Build and testing complete for viva (2 Dec 2026) — odometry calibrated on the new chassis, SLAM + odometry mapping working, autonomous waypoint following with IR wall sensors working, floor classifier running live and linked to suction control, ArUco dock detection working, Flask dashboard built <br>
+**Components:** all bought but yet to asembled the battery bms and other small sesnors <br>
 **Key dates:** final report and viva slides submitted, project defence 2 Dec 2026 <br>
+
+## Photos
 
 ## Hardware
 - Raspberry Pi 5 (8GB) — main compute, SLAM, CNN inference, IR sensors, brush motor PWM, Flask dashboard
@@ -28,6 +30,24 @@ using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
 - `ai/` — CNN floor classifier (Edge Impulse, MobileNetV2), suction control by floor type
 - `docking/` — ArUco marker detection (OpenCV) and dock approach
 - `app/` — Flask dashboard running on the Pi (live map, pose, route progress)
+
+## How It Works
+1. **Odometry:** the Arduino Uno counts both wheel encoders (859 ticks per revolution) and prints `E,millis,left,right` over USB serial. The Pi turns the tick counts into a pose (x, y, heading) using the calibration constants below. Exact distance and angle steps (`F` and `T` commands) run on the Uno.
+2. **SLAM:** the RPLIDAR A1M8 scans the room. Each scan is converted to the robot frame (`(180 - angle) % 360`) and fed to BreezySLAM together with the odometry, so the odometry gives the motion guess and the LiDAR corrects the map. The map is only updated from still scans to avoid smearing.
+3. **Navigation:** the waypoint follower drives the robot step by step along a route (for example a 4-waypoint loop) using odometry. The LiDAR stops the robot for obstacles ahead, and the 4 FC-51 IR sensors brake it and nudge it away from side walls.
+4. **Floor classification:** the Pi Camera Module 2 looks at the floor and the Edge Impulse CNN (MobileNetV2, TFLite on the Pi) classifies it as marble, carpet, wood or concrete. The result is shown as a stable class and a CARPET/HARD mode.
+5. **Suction control:** the floor class sets the blower PWM duty: carpet highest, wood and concrete medium, marble lowest (never 100%). The brush roller runs from the second L298N with PWM from the Pi (GPIO18, at least 40% duty) and sweeps debris into the printed bin.
+6. **Docking:** the Pi camera detects the ArUco marker on the dock with OpenCV and gives the distance and bearing to it for the approach.
+7. **Dashboard:** a Flask server on the Pi serves the web dashboard, which shows the live map, robot pose and route progress. It also has a sensors panel (see below). Open it from a phone or laptop on the same network.
+
+### Sensors panel
+The sensors panel is the part of the dashboard that shows the live readings from the robot:
+- State of the 4 IR wall sensors (front, back, left, right)
+- Floor class from the classifier (carpet or hard)
+- Blower and brush duty
+- Encoder counts and LiDAR status
+
+The Flask server reads these values from the same shared state the robot code updates, and the page refreshes them every moment so you can see what the robot senses while it drives.
 
 ## Calibration Constants (new chassis)
 - Ticks per wheel revolution: 859
@@ -55,7 +75,7 @@ using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
 - Encoder wires have come loose before (check both counts)
 - LiDAR "Check bit" / "New scan flags mismatch" errors happen on a Raspberry Pi 4 only; the Pi 5 is used for the demo
 - Blower at 100% duty is too strong, so the carpet setting stays below full power
-- Dashboard sensors panel is not connected
+- Dashboard sensors panel (IR sensors, floor class, blower/brush duty, encoder and LiDAR status) is not connected to live data yet
 - Everything has been tested on the 12V bench supply and adapter, not on battery
 
 ## Removed / Changed Scope
@@ -76,6 +96,5 @@ using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
 - [ ] Drive onto the dock using the ArUco marker (detection done, docking move not finished)
 - [ ] Dirt detection (dust sensor or camera) and dirt re-clean
 - [ ] Map-based coverage planner (lawn-mower route)
-- [ ] Connect the sensors panel on the dashboard
 - [ ] Battery-powered autonomous run with the BMS and buck converter
 - [ ] Loop closure
