@@ -1,5 +1,5 @@
 # AI-Powered Autonomous Vacuum Cleaner with Adaptive Floor Robot
-12 weeksUH IMP project — an autonomous vacuum robot
+6-month UH IMP project — an autonomous vacuum robot
 using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
 **Progress on Project:** Build and testing complete for the defence (2 Dec 2026) — odometry calibrated on the new chassis, SLAM + odometry mapping working, autonomous waypoint following with IR wall sensors working, floor classifier running live and linked to suction control, ArUco dock detection working, Flask dashboard built <br>
 **Components:** all bought and assembled <br>
@@ -36,4 +36,46 @@ using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
 - Wheel diameter: 65 mm
 - LiDAR front angle A0: 179 degrees, angles run clockwise (use `(180 - angle) % 360`)
 - LiDAR offset applied in the script (BreezySLAM has no `offset_mm`); currently about 0-30 mm, still to confirm
-- Brush motor needs at least 40% PWM duty to turn (does not
+- Brush motor needs at least 40% PWM duty to turn (does not move at 30%)
+
+## Results So Far
+- Floor classifier (marble, carpet, wood, concrete): 96.1% validation (int8), 98.61% test (float32), runs live on the Pi 5 with a stable class and CARPET/HARD mode
+- Suction linked to the floor classifier: carpet highest, wood and concrete medium, marble lowest (blower never at 100% duty)
+- Odometry verified: 5 forward steps read about 500 mm against a 513 mm tape, 90 degree turns within about 3%
+- SLAM tracks odometry within about 1-5% on the lab test loops; the odometry-fed map is cleaner than the lidar-only map
+- Waypoint follower reached all 4 waypoints on the home and school routes, and a new autonomous route with the IR wall sensors has been run at home
+- ArUco docking marker detected on the Pi camera: stable distance of about 403 mm and bearing of about -2 degrees in testing
+- Brush roller sweeps debris into the printed bin
+
+## Known Issues
+- Loop closure (g2o/GTSAM) not implemented — SLAM is odometry + LiDAR scan only, tuned for a 2-2.5 m arena (use MAP_METERS 6 and MAX_DIST_MM 4000 for larger areas)
+- SLAM can lag odometry by up to about 300 mm after the first step if the robot is touched before the run (needs a still-scan warm-up and a `z` reset before `g`)
+- Short turn steps vary by up to about 20%
+- Maps show thick or doubled walls from vibration and pose lag
+- Encoder wires have come loose before (check both counts)
+- LiDAR "Check bit" / "New scan flags mismatch" errors happen on a Raspberry Pi 4 only; the Pi 5 is used for the demo
+- Blower at 100% duty is too strong, so the carpet setting stays below full power
+- Dashboard sensors panel is not connected
+- Everything has been tested on the 12V bench supply and adapter, not on battery
+
+## Removed / Changed Scope
+- ~~Flutter mobile app~~ — replaced by a Flask dashboard running on the Pi
+- ~~Charging station~~ — docking station only (ArUco/QR marker docking with the Pi Camera, no charging circuit)
+- ~~IR beacon homing (555 timer)~~ — optional only, not built
+- ~~ROS2 / TurtleBot~~ — dropped, SLAM is done in Python with BreezySLAM instead
+- ~~Arduino Mega~~ — Arduino Uno is enough for motors and encoders
+- ~~Raspberry Pi 4~~ — back on a new Raspberry Pi 5 after the first Pi 5 failed (3.3V short on the board) and the Pi 4 was too slow
+- ~~Teachable Machine~~ — floor classifier trained on Edge Impulse
+- ~~Pi AI camera / Camera Module 3~~ — not needed, Camera Module 2 is used
+- ~~65mm printed-coupler wheels~~ — custom treaded wheels with metal couplers
+- ~~Camera dirt classifier~~ — moved to future work
+- ~~Sharp GP2Y1010AU0F dust sensor~~ — dropped for lack of time, the brush roller sweeps into the bin instead of dirt-triggered cleaning
+- ~~Custom 3D-printed impeller~~ — salvaged 20N704R310 blower with a printed duct
+
+## What's Left (future work)
+- [ ] Drive onto the dock using the ArUco marker (detection done, docking move not finished)
+- [ ] Dirt detection (dust sensor or camera) and dirt re-clean
+- [ ] Map-based coverage planner (lawn-mower route)
+- [ ] Connect the sensors panel on the dashboard
+- [ ] Battery-powered autonomous run with the BMS and buck converter
+- [ ] Loop closure
