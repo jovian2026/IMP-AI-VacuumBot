@@ -16,9 +16,11 @@
 [*Vacuum BrushMotor Arudino test run*] (https://youtu.be/U6gCxW3NZlk) <br>
 
 <ins>**SLAM Logic and Videos**</ins> <br>
-[**SLAM&IR Guardobstacle avoidance**] (https://youtu.be/EjPpdyKNxvE)
-[**SLAM&IR Guardobstacle avoidance thonny view**] (https://youtu.be/zvEZlleAz88)
-[**SLAM tested in Home Setup new route**] (https://youtube.com/shorts/coTlbtcqZC0?feature=share)
-[**SLAM tested in Home Setup**] (https://youtube.com/shorts/paTDldfE4cU)
-[**SLAM tested in School lab**] (https://youtu.be/1uOl61slhUA)
+[**SLAM mapping of wayppoint real life home setup**] (https://youtu.be/4cdgNxKgFbo) <br>
+[**SLAM mapping of waypoints thru thonny**] (https://youtu.be/Vzbi1J2t6FY) <br>
+[**SLAM&IR Guardobstacle avoidance**] (https://youtu.be/EjPpdyKNxvE) <br>
+[**SLAM&IR Guardobstacle avoidance thonny view**] (https://youtu.be/zvEZlleAz88) <br>
+[**SLAM tested in Home Setup new route**] (https://youtube.com/shorts/coTlbtcqZC0?feature=share) <br>
+[**SLAM tested in Home Setup**] (https://youtube.com/shorts/paTDldfE4cU) <br>
+[**SLAM tested in School lab**] (https://youtu.be/1uOl61slhUA) <br>
 
