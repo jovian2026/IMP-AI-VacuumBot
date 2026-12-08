@@ -1,1 +1,1 @@
-{"ir": {"FRONT_L": false, "LEFT": false, "RIGHT": false, "FRONT_R": false}, "floor": "marble", "floor_conf": 0.85, "suction_level": "low", "floor_probs": {"carpet": 0.0, "concrete": 0.12, "marble": 0.85, "wood": 0.03}, "suction_pct": 0, "brush_pct": 0, "ts": 1796239120.68013}
+{"ir": {"FRONT_L": false, "LEFT": true, "RIGHT": false, "FRONT_R": false}, "floor": "concrete", "floor_conf": 1.0, "suction_level": "medium", "floor_probs": {"carpet": 0.0, "concrete": 1.0, "marble": 0.0, "wood": 0.0}, "suction_pct": 0, "brush_pct": 0, "ts": 1796703340.4468327}

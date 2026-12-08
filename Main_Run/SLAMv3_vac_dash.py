@@ -3,12 +3,12 @@ import glob, time, math, json, serial
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
-from breezyslam.algorithms import RMHC_SLAM
+from breezyslam.algorithms import RMHC_SLAM						# SLAM 
 from breezyslam.sensors import RPLidarA1 as LaserModel
-from rplidar import RPLidar
-from dash_publish import Publisher, read_command, set_extra     # live dashboard (run dashboard.py to view it)
+from rplidar import RPLidar										# lidar libary
+from dash_publish import Publisher, read_command, set_extra     # live dashboard
 from ir_guard import IRGuard                                    # 4 x FC-51 wall sensors
-from floor_suction import FloorSuction, DUTY, DEFAULT_LEVEL, LABELS     # floor camera -> blower level
+from floor_suction import FloorSuction, DUTY, DEFAULT_LEVEL, LABELS  # floor camera + blower suction level 
 from brush_pwm import Brush                                     # brush roller on GPIO18 (L298N #2)
 
 HERE = Path(__file__).resolve().parent
@@ -21,7 +21,7 @@ MM_PER_TICK = 0.230
 WHEELBASE_MM = 157.0
 
 # ---------- Area presets: change AREA to switch between places ----------
-AREA = "home"               # "home", "school" or "test" (test = one 90 degree turn + 300 mm, to check the turning)
+AREA = "school"               # "home", "school" or "test" (test = one 90 degree turn + 300 mm, to check the turning)
 PRESETS = {
     "home":   dict(MAP_METERS=4, MAX_DIST_MM=3000,
                    ROUTE=[(398, 3.1), (0, -82.4), (592, 0), (327.8, -199)]),
@@ -47,7 +47,7 @@ MIN_DIST_MM = 200
 MAX_DIST_MM = PRESETS[AREA]["MAX_DIST_MM"]
 
 # ---------- Speed ----------
-SPEED = "fast"                # "normal" or "fast"
+SPEED = "normal"                # "normal" or "fast"
 PROFILES = {
     "normal": dict(DRIVE_PWM=110, TURN_PWM=100, ROLL_FWD_TICKS=50, ROLL_TURN_TICKS=29,
                    MM_PER_TICK=0.230, WHEELBASE_MM=157.0),
