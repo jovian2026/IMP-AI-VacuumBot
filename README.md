@@ -5,7 +5,17 @@ using LiDAR SLAM, wheel odometry, and CNN-based floor classification <br>
 **Components:** all bought but yet to asembled the battery bms and other small sesnors <br>
 **Key dates:** final report and viva slides submitted, project defence 2 Dec 2026 <br>
 
+
 ## Photos
+
+| Top view | Side view |
+|---|---|
+| ![Robot overview](Hardware/Assembled%20Hardware/WhatsApp%20Image%202026-12-10%20at%203.09.21%20AM.jpeg) | ![Side view](https://github.com/jovian2026/IMP-AI-VacuumBot/blob/main/Hardware/Assembled%20Hardware/WhatsApp%20Image%202026-12-07%20at%203.13.26%20PM%20(3).jpeg) |
+| *Finished robot (top view, IR wall sensors)* | *side: brush roller, dustbin* | 
+| ![Blower and open dustbin](Hardware/Assembled%20Hardware/WhatsApp%20Image%202026-12-10%20at%203.22.15%20AM.jpeg) | ![Dashboard](Dashboard.png) |
+| *Left Side: blower, open dustbin* | *Flask dashboard with live map, pose and route progress*
+| ![SLAM map](Lidar/map_result2.png)|
+| *Odometry + LiDAR map from a test run* |
 
 ## Hardware
 - Raspberry Pi 5 (8GB) — main compute, SLAM, CNN inference, IR sensors, brush motor PWM, Flask dashboard
